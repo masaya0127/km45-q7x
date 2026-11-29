@@ -1,5 +1,5 @@
 """audio/ 以下の全mp3の音量をそろえて大きくする（スマホのスピーカーで聞き取りやすい水準）。
-使い方: python tools/normalize_audio.py   （gen_audio.py で作り直したあとに実行する。要 ffmpeg）
+使い方: gen_audio.py が新しく作ったファイルに対して自動で呼ぶ。手動なら python tools/normalize_audio.py [ファイル...]（要 ffmpeg）
 軽く圧縮 → 平均音量を TARGET dB に合わせる → リミッターで音割れを防ぐ。"""
 import glob, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +25,8 @@ def fix(path):
     os.replace(tmp, path)
     return True
 
-files = sorted(glob.glob(os.path.join(ROOT, "audio", "*", "*.mp3")))
+# 引数でファイルを指定するとそれだけ処理する。引数なしは全ファイル（加工済みのものに二度かけないこと）
+files = sys.argv[1:] or sorted(glob.glob(os.path.join(ROOT, "audio", "*", "*.mp3")))
 with ThreadPoolExecutor(8) as ex:
     ok = sum(ex.map(fix, files))
 print(f"normalized {ok} / {len(files)}")
