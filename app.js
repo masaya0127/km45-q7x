@@ -26,29 +26,49 @@ function streak() {
 const unlockUrl = () => `shortcuts://run-shortcut?name=${encodeURIComponent(S.set.lock)}&input=text&text=${dkey()}`;
 
 /* ===== 音声 ===== */
-const player = new Audio(), mine = new Audio(); let flip = 0, rec = null, stream = null;
+// iPhoneでは「タップで一度再生した音声プレーヤー」しか自動再生できないため、お手本も自分の録音も同じ player で鳴らす
+const player = new Audio(); let flip = 0, rec = null, myUrl = null;
+const SILENT = (() => { // タップの瞬間に鳴らしてプレーヤーを解錠するための無音(0.05秒)
+  const n = 400, b = new Uint8Array(44 + n), dv = new DataView(b.buffer), w = (o, s) => [...s].forEach((c, i) => b[o + i] = c.charCodeAt(0));
+  w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, 8000, true); dv.setUint32(28, 8000, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true); b.fill(128, 44);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+})();
 function play(id, opt = {}) {
   let v = opt.voice || S.set.voice; if (v === 'mix') v = (flip++ % 2) ? 'm' : 'f';
-  mine.pause(); player.src = `audio/${v}/${id}.mp3`; player.playbackRate = opt.slow ? 0.65 : 1;
+  player.src = `audio/${v}/${id}.mp3`; player.playbackRate = opt.slow ? 0.65 : 1;
   player.onended = opt.then || null; player.play().catch(() => {});
+}
+function playMine(then) {
+  if (!myUrl) return then && then();
+  player.src = myUrl; player.playbackRate = 1; player.onended = then || null; player.play().catch(() => then && then());
 }
 const micOK = () => !!(navigator.mediaDevices && window.MediaRecorder && window.isSecureContext);
 async function toggleRec(btn, onDone) {
   if (rec && rec.state === 'recording') { rec.stop(); return; }
   try {
-    player.pause();
-    stream = stream || await navigator.mediaDevices.getUserMedia({ audio: true });
-    const chunks = []; rec = new MediaRecorder(stream);
-    rec.ondataavailable = e => chunks.push(e.data);
-    rec.onstop = () => { btn.textContent = '🎙 もう一度録音'; btn.classList.remove('ng'); mine.src = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType })); onDone(); };
+    player.onended = null; player.src = SILENT; player.playbackRate = 1; player.play().catch(() => {});
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [], r = rec = new MediaRecorder(stream);
+    r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    r.onstop = () => {
+      stream.getTracks().forEach(t => t.stop()); // マイクを離さないとiPhoneは再生音が極端に小さくなる
+      btn.textContent = '🎙 もう一度録音'; btn.classList.remove('ng');
+      if (myUrl) URL.revokeObjectURL(myUrl);
+      myUrl = URL.createObjectURL(new Blob(chunks, { type: r.mimeType || 'audio/mp4' })); onDone();
+    };
     rec.start(); btn.textContent = '■ 止めて聞き比べる'; btn.classList.add('ng');
   } catch (e) { btn.textContent = '✓ 声に出して言った'; onDone(true); }
 }
 function recBtnHtml() { return micOK() ? '<button class="btn" id="rec">🎙 録音して聞き比べる</button>' : '<button class="btn" id="rec">✓ 声に出して言った</button>'; }
 function wireRec(id, onSaid) {
   const b = document.getElementById('rec'); if (!b) return;
+  if (myUrl) { URL.revokeObjectURL(myUrl); myUrl = null; }
+  const compare = () => playMine(() => play(id));
   b.onclick = () => { if (!micOK()) { b.textContent = '✓ 言えた！'; b.classList.add('ok'); onSaid(); return; }
-    toggleRec(b, noPlay => { onSaid(); if (!noPlay) { mine.onended = () => play(id); mine.play().catch(() => play(id)); } }); };
+    toggleRec(b, noPlay => { onSaid(); if (noPlay) return;
+      if (!document.getElementById('mineb')) { const m = document.createElement('button'); m.className = 'btn'; m.id = 'mineb'; m.textContent = '▶ 自分の声 → お手本を聞く'; m.onclick = compare; b.after(m); }
+      compare(); }); };
 }
 
 /* ===== 復習(SRS) ===== */
