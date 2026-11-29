@@ -46,17 +46,22 @@ function playMine(then) {
   if (!myUrl) return then && then();
   player.src = myUrl; player.playbackRate = 1; player.onended = then || null; player.play().catch(() => then && then());
 }
+let recStream = null;
+function stopRec() { // 録音を止めずに次の画面へ進んだ時に、マイクを使いっぱなしにしない
+  if (rec && rec.state === 'recording') { rec.onstop = null; try { rec.stop(); } catch (e) {} }
+  if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; audioMode('playback'); }
+}
 const micOK = () => !!(navigator.mediaDevices && window.MediaRecorder && window.isSecureContext);
 async function toggleRec(btn, onDone) {
   if (rec && rec.state === 'recording') { rec.stop(); return; }
   try {
     player.onended = null; player.src = SILENT; player.playbackRate = 1; player.play().catch(() => {});
     audioMode('play-and-record');
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stream = recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const chunks = [], r = rec = new MediaRecorder(stream);
     r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     r.onstop = () => {
-      stream.getTracks().forEach(t => t.stop()); audioMode('playback'); // マイクを離さないとiPhoneは再生音が極端に小さくなる
+      stream.getTracks().forEach(t => t.stop()); recStream = null; audioMode('playback'); // マイクを離さないとiPhoneは再生音が極端に小さくなる
       btn.textContent = '🎙 もう一度録音'; btn.classList.remove('ng');
       if (myUrl) URL.revokeObjectURL(myUrl);
       myUrl = URL.createObjectURL(new Blob(chunks, { type: r.mimeType || 'audio/mp4' })); onDone();
@@ -89,6 +94,8 @@ function pickReview(n, exclude) {
 }
 
 /* ===== セッション組み立て ===== */
+// 会話の1行: 数字だけなら「相手→自分」の交互。[参照, 'a'(相手)|'b'(自分), お題の日本語] で個別指定。参照は同じ日の番号か '日_番号'
+const dlg = (di, d) => d.dialog.map((e, p) => { const [ref, role, ja] = Array.isArray(e) ? e : [e, p % 2 ? 'b' : 'a']; return { id: typeof ref === 'string' ? ref : `${di + 1}_${ref}`, me: role === 'b', ja }; });
 function buildSteps(extra) {
   const li = S.lesson, day = (!extra && C[li]) || { t: '復習トレーニング', review: true }, steps = [];
   if (!day.review) {
@@ -96,11 +103,11 @@ function buildSteps(extra) {
     steps.push({ k: 'learn', name: '聞いてまねる', ids });
     steps.push({ k: 'quiz', name: '聞き取りクイズ', ids: shuffle([...ids, ...pickReview(5, ids)]) });
     steps.push({ k: 'speak', name: '日本語→クメール語', ids: shuffle([...ids, ...pickReview(8, ids)]) });
-    if (day.dialog) steps.push({ k: 'talk', name: '会話ロールプレイ', lines: day.dialog.map(i => `${li + 1}_${i}`) });
+    if (day.dialog) steps.push({ k: 'talk', name: '会話ロールプレイ', lines: dlg(li, day) });
   } else {
     steps.push({ k: 'quiz', name: '聞き取りクイズ', ids: pickReview(extra ? 10 : 16, []) });
     steps.push({ k: 'speak', name: '日本語→クメール語', ids: pickReview(extra ? 10 : 20, []) });
-    const ds = []; C.forEach((d, di) => { if (d.dialog && di < S.lesson) ds.push(d.dialog.map(i => `${di + 1}_${i}`)); });
+    const ds = []; C.forEach((d, di) => { if (d.dialog && di < S.lesson) ds.push(dlg(di, d)); });
     shuffle(ds.slice(-8)).slice(0, extra ? 1 : 3).forEach(lines => steps.push({ k: 'talk', name: '会話ロールプレイ', lines }));
   }
   return { title: day.t, tip: day.tip, steps: steps.filter(s => (s.ids || s.lines).length), extra: !!extra };
@@ -116,7 +123,8 @@ function nextStep() {
   si >= SES.steps.length ? finish() : runStep();
 }
 function head(sub, p) {
-  return `<div class="top"><button class="x" id="quit">×</button><div style="flex:1"><div class="mut sm">ステップ ${si + 1}/${SES.steps.length}・${esc(SES.steps[si].name)}</div></div><div class="mut sm">${esc(sub)}</div></div>
+  stopRec();
+  return`<div class="top"><button class="x" id="quit">×</button><div style="flex:1"><div class="mut sm">ステップ ${si + 1}/${SES.steps.length}・${esc(SES.steps[si].name)}</div></div><div class="mut sm">${esc(sub)}</div></div>
   <div class="bar"><i style="width:${Math.round(p * 100)}%"></i></div>`;
 }
 const wireQuit = () => { document.getElementById('quit').onclick = () => { player.pause(); home(); }; };
@@ -196,17 +204,17 @@ function stepSpeak(st) {
 /* --- 4. 会話ロールプレイ --- */
 function stepTalk(st, p = 0, log = '') {
   if (p >= st.lines.length) return nextStep();
-  const it = ITEMS[st.lines[p]], me = p % 2 === 1;
+  const ln = st.lines[p], it = ITEMS[ln.id], me = ln.me, ja = ln.ja || it.ja;
   const bubble = (who, body, cls) => `<div class="bub ${cls}"><div class="who">${who}</div>${body}</div>`;
-  const doneBub = bubble(me ? 'あなた' : '相手', `<b>${esc(it.kana)}</b><div class="mut sm">${esc(it.ja)}</div>`, me ? 'b' : 'a');
+  const doneBub = bubble(me ? 'あなた' : '相手', `<b>${esc(it.kana)}</b><div class="mut sm">${esc(ja)}</div>`, me ? 'b' : 'a');
   $app.innerHTML = head(`${p + 1}/${st.lines.length}`, p / st.lines.length) + `<div class="mut sm">相手のセリフは音だけで聞き取り、自分の番は声に出して答えよう</div>` + log +
-    (me ? bubble('あなたの番', `<div class="ja" style="font-size:19px">「${esc(it.ja)}」と言おう</div><div id="ans"></div>`, 'b') + `<button class="btn pri" id="show">言った！ 答えを聞く</button>`
+    (me ? bubble('あなたの番', `<div class="ja" style="font-size:19px">「${esc(ja)}」と言おう</div><div id="ans"></div>`, 'b') + `<button class="btn pri" id="show">言った！ 答えを聞く</button>`
         : bubble('相手', `<div id="ans" class="mut">🔊 何と言った？</div>`, 'a') + `<div class="row"><button class="btn" id="p1">▶ もう一度</button><button class="btn pri" id="show">意味を見る</button></div>`) +
     `<button class="btn ok" id="nx" disabled>次へ</button>`;
   wireQuit();
   const pv = me ? 'm' : 'f', v = S.set.voice === 'mix' ? pv : S.set.voice;
   if (!me) { play(it.id, { voice: v }); document.getElementById('p1').onclick = () => play(it.id, { voice: v }); }
-  document.getElementById('show').onclick = () => { document.getElementById('ans').innerHTML = itemHtml(it) + (me ? '' : `<div style="text-align:center">${esc(it.ja)}</div>`); if (me) play(it.id, { voice: v }); document.getElementById('nx').disabled = false; };
+  document.getElementById('show').onclick = () => { document.getElementById('ans').innerHTML = itemHtml(it) + (me ? '' : `<div style="text-align:center">${esc(ja)}</div>`); if (me) play(it.id, { voice: v }); document.getElementById('nx').disabled = false; };
   document.getElementById('nx').onclick = () => stepTalk(st, p + 1, log + doneBub);
 }
 
@@ -244,7 +252,7 @@ function doneScreen() {
 
 /* ===== ホーム ===== */
 function home() {
-  SES = null; window.scrollTo(0, 0);
+  stopRec(); SES = null; window.scrollTo(0, 0);
   const done = doneToday(), li = Math.min(S.lesson, TOTAL), day = C[S.lesson], learned = Object.keys(S.srs).length;
   const dots = C.map((d, i) => `<div class="dot ${i < S.lesson ? 'done' : i === S.lesson ? 'cur' : ''} ${d.review ? 'rev' : ''}"></div>`).join('');
   const resume = S.sess && S.sess.date === dkey() && S.sess.lesson === S.lesson && S.sess.step > 0;
