@@ -1,0 +1,304 @@
+'use strict';
+/* ===== データ ===== */
+const C = window.COURSE, ITEMS = {}, BYKM = {};
+C.forEach((d, di) => (d.items || []).forEach((s, i) => {
+  const [km, ro, kana, ja] = s.split('|'), id = `${di + 1}_${i}`;
+  ITEMS[id] = { id, km, ro, kana, ja, day: di }; BYKM[km] = id;
+}));
+const TOTAL = C.length, INTERVAL = [1, 2, 4, 7, 14, 30];
+const $app = document.getElementById('app');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const pad = n => String(n).padStart(2, '0');
+const dkey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dnum = (d = new Date()) => Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
+
+/* ===== 保存 ===== */
+const KEY = 'khmer_v1';
+let S = { lesson: 0, done: {}, srs: {}, mission: {}, sess: null, set: { voice: 'mix', lock: 'KhmerUnlock', km: true } };
+try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) S = Object.assign(S, j, { set: Object.assign(S.set, j.set) }); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+const doneToday = () => !!S.done[dkey()];
+function streak() {
+  let n = 0; const d = new Date(); if (!S.done[dkey(d)]) d.setDate(d.getDate() - 1);
+  while (S.done[dkey(d)]) { n++; d.setDate(d.getDate() - 1); } return n;
+}
+const unlockUrl = () => `shortcuts://run-shortcut?name=${encodeURIComponent(S.set.lock)}&input=text&text=${dkey()}`;
+
+/* ===== 音声 ===== */
+const player = new Audio(), mine = new Audio(); let flip = 0, rec = null, stream = null;
+function play(id, opt = {}) {
+  let v = opt.voice || S.set.voice; if (v === 'mix') v = (flip++ % 2) ? 'm' : 'f';
+  mine.pause(); player.src = `audio/${v}/${id}.mp3`; player.playbackRate = opt.slow ? 0.65 : 1;
+  player.onended = opt.then || null; player.play().catch(() => {});
+}
+const micOK = () => !!(navigator.mediaDevices && window.MediaRecorder && window.isSecureContext);
+async function toggleRec(btn, onDone) {
+  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  try {
+    player.pause();
+    stream = stream || await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = []; rec = new MediaRecorder(stream);
+    rec.ondataavailable = e => chunks.push(e.data);
+    rec.onstop = () => { btn.textContent = '🎙 もう一度録音'; btn.classList.remove('ng'); mine.src = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType })); onDone(); };
+    rec.start(); btn.textContent = '■ 止めて聞き比べる'; btn.classList.add('ng');
+  } catch (e) { btn.textContent = '✓ 声に出して言った'; onDone(true); }
+}
+function recBtnHtml() { return micOK() ? '<button class="btn" id="rec">🎙 録音して聞き比べる</button>' : '<button class="btn" id="rec">✓ 声に出して言った</button>'; }
+function wireRec(id, onSaid) {
+  const b = document.getElementById('rec'); if (!b) return;
+  b.onclick = () => { if (!micOK()) { b.textContent = '✓ 言えた！'; b.classList.add('ok'); onSaid(); return; }
+    toggleRec(b, noPlay => { onSaid(); if (!noPlay) { mine.onended = () => play(id); mine.play().catch(() => play(id)); } }); };
+}
+
+/* ===== 復習(SRS) ===== */
+function grade(id, g) {
+  const t = dnum(), r = S.srs[id] || { box: 0, due: t };
+  if (g === 2) { r.box = Math.min(r.box + 1, INTERVAL.length - 1); r.due = t + INTERVAL[r.box]; }
+  else if (g === 1) r.due = t + 1; else { r.box = Math.max(0, r.box - 1); r.due = t + 1; }
+  S.srs[id] = r; save();
+}
+function pickReview(n, exclude) {
+  const t = dnum(), ex = new Set(exclude);
+  return shuffle(Object.keys(S.srs).filter(id => ITEMS[id] && !ex.has(id)))
+    .sort((a, b) => (S.srs[a].due > t) - (S.srs[b].due > t) || S.srs[a].box - S.srs[b].box).slice(0, n);
+}
+
+/* ===== セッション組み立て ===== */
+function buildSteps(extra) {
+  const li = S.lesson, day = (!extra && C[li]) || { t: '復習トレーニング', review: true }, steps = [];
+  if (!day.review) {
+    const ids = day.items.map((_, i) => `${li + 1}_${i}`);
+    steps.push({ k: 'learn', name: '聞いてまねる', ids });
+    steps.push({ k: 'quiz', name: '聞き取りクイズ', ids: shuffle([...ids, ...pickReview(5, ids)]) });
+    steps.push({ k: 'speak', name: '日本語→クメール語', ids: shuffle([...ids, ...pickReview(8, ids)]) });
+    if (day.dialog) steps.push({ k: 'talk', name: '会話ロールプレイ', lines: day.dialog.map(i => `${li + 1}_${i}`) });
+  } else {
+    steps.push({ k: 'quiz', name: '聞き取りクイズ', ids: pickReview(extra ? 10 : 16, []) });
+    steps.push({ k: 'speak', name: '日本語→クメール語', ids: pickReview(extra ? 10 : 20, []) });
+    const ds = []; C.forEach((d, di) => { if (d.dialog && di < S.lesson) ds.push(d.dialog.map(i => `${di + 1}_${i}`)); });
+    shuffle(ds.slice(-8)).slice(0, extra ? 1 : 3).forEach(lines => steps.push({ k: 'talk', name: '会話ロールプレイ', lines }));
+  }
+  return { title: day.t, tip: day.tip, steps: steps.filter(s => (s.ids || s.lines).length), extra: !!extra };
+}
+let SES = null, si = 0;
+function startSession(extra) {
+  SES = buildSteps(extra); si = 0;
+  if (!extra && S.sess && S.sess.date === dkey() && S.sess.lesson === S.lesson) si = Math.min(S.sess.step, SES.steps.length - 1);
+  runStep();
+}
+function nextStep() {
+  si++; if (!SES.extra) { S.sess = { date: dkey(), lesson: S.lesson, step: si }; save(); }
+  si >= SES.steps.length ? finish() : runStep();
+}
+function head(sub, p) {
+  return `<div class="top"><button class="x" id="quit">×</button><div style="flex:1"><div class="mut sm">ステップ ${si + 1}/${SES.steps.length}・${esc(SES.steps[si].name)}</div></div><div class="mut sm">${esc(sub)}</div></div>
+  <div class="bar"><i style="width:${Math.round(p * 100)}%"></i></div>`;
+}
+const wireQuit = () => { document.getElementById('quit').onclick = () => { player.pause(); home(); }; };
+const itemHtml = it => `<div class="kana">${esc(it.kana)}</div><div class="ro">${esc(it.ro)}</div>${S.set.km ? `<div class="km">${esc(it.km)}</div>` : ''}`;
+function runStep() { window.scrollTo(0, 0); ({ learn: stepLearn, quiz: stepQuiz, speak: stepSpeak, talk: stepTalk })[SES.steps[si].k](SES.steps[si]); }
+
+/* --- 1. 聞いてまねる --- */
+function stepLearn(st, i = 0) {
+  if (i >= st.ids.length) return nextStep();
+  const it = ITEMS[st.ids[i]]; let heard = 0, said = false;
+  $app.innerHTML = head(`${i + 1}/${st.ids.length}`, i / st.ids.length) +
+    (i === 0 && SES.tip ? `<div class="tip">💡 ${esc(SES.tip)}</div>` : '') +
+    `<div class="card"><div class="ja">${esc(it.ja)}</div>${itemHtml(it)}</div>
+    <div class="row"><button class="btn pri" id="p1">▶ 聞く</button><button class="btn" id="p2">🐢 ゆっくり</button></div>
+    ${recBtnHtml()}<button class="btn ok" id="nx" disabled>次へ</button>
+    <div class="mut sm" id="hint" style="text-align:center">2回聞いて、1回声に出すと進めます</div>`;
+  wireQuit();
+  const chk = () => { document.getElementById('nx').disabled = !(heard >= 2 && said); };
+  document.getElementById('p1').onclick = () => { heard++; play(it.id); chk(); };
+  document.getElementById('p2').onclick = () => { heard++; play(it.id, { slow: true }); chk(); };
+  wireRec(it.id, () => { said = true; chk(); });
+  document.getElementById('nx').onclick = () => { if (!S.srs[it.id]) { S.srs[it.id] = { box: 0, due: dnum() + 1 }; save(); } stepLearn(st, i + 1); };
+  if (i > 0) { heard++; play(it.id); }
+}
+
+/* --- 2. 聞き取りクイズ --- */
+function stepQuiz(st) {
+  const q = [...st.ids], total = q.length; let cleared = 0;
+  const pool = Object.keys(ITEMS).filter(id => S.srs[id] || st.ids.includes(id));
+  (function ask() {
+    if (!q.length) return nextStep();
+    const id = q.shift(), it = ITEMS[id];
+    const opts = shuffle([id, ...shuffle(pool.filter(x => ITEMS[x].ja !== it.ja)).slice(0, 3)]);
+    $app.innerHTML = head(`${cleared + 1}/${total}`, cleared / total) +
+      `<div class="card" style="text-align:center"><div class="mut">聞こえた言葉の意味は？</div>
+      <div class="row"><button class="btn pri" id="p1">▶ もう一度</button><button class="btn" id="p2">🐢 ゆっくり</button></div></div>
+      ${opts.map(o => `<button class="ch" data-id="${o}">${esc(ITEMS[o].ja)}</button>`).join('')}<div id="after"></div>`;
+    wireQuit();
+    document.getElementById('p1').onclick = () => play(id);
+    document.getElementById('p2').onclick = () => play(id, { slow: true });
+    let answered = false;
+    $app.querySelectorAll('.ch').forEach(b => b.onclick = () => {
+      if (answered) return; answered = true; const right = b.dataset.id === id;
+      $app.querySelector(`.ch[data-id="${id}"]`).classList.add('good');
+      if (right) cleared++; else { b.classList.add('bad'); q.push(id); grade(id, 0); }
+      document.getElementById('after').innerHTML = `<div class="card">${itemHtml(it)}</div><button class="btn ok" id="nx">${right ? '正解！ 次へ' : '次へ（あとでもう一度出ます）'}</button>`;
+      document.getElementById('nx').onclick = ask; play(id);
+      document.getElementById('nx').scrollIntoView({ behavior: 'smooth', block: 'end' });
+    });
+    play(id);
+  })();
+}
+
+/* --- 3. 日本語→クメール語 --- */
+function stepSpeak(st) {
+  const q = [...st.ids], total = q.length; let cleared = 0;
+  (function ask() {
+    if (!q.length) return nextStep();
+    const id = q.shift(), it = ITEMS[id];
+    $app.innerHTML = head(`${cleared + 1}/${total}`, cleared / total) +
+      `<div class="card"><div class="mut" style="text-align:center">クメール語で声に出して言ってみよう</div><div class="ja">${esc(it.ja)}</div><div id="ans"></div></div>
+      <div id="act"><button class="btn pri" id="show">答えを聞く</button></div>`;
+    wireQuit();
+    document.getElementById('show').onclick = () => {
+      document.getElementById('ans').innerHTML = itemHtml(it); play(id);
+      document.getElementById('act').innerHTML = `<div class="row"><button class="btn" id="p1">▶ もう一度</button><button class="btn" id="p2">🐢 ゆっくり</button></div>${recBtnHtml()}
+        <div class="mut sm" style="text-align:center;margin-top:8px">自己採点</div>
+        <div class="row"><button class="btn ng" data-g="0">言えない</button><button class="btn" data-g="1">あやしい</button><button class="btn ok" data-g="2">言えた</button></div>`;
+      document.getElementById('p1').onclick = () => play(id);
+      document.getElementById('p2').onclick = () => play(id, { slow: true });
+      wireRec(id, () => {});
+      $app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const g = +b.dataset.g; grade(id, g); if (g === 0) q.push(id); else cleared++; ask(); });
+    };
+  })();
+}
+
+/* --- 4. 会話ロールプレイ --- */
+function stepTalk(st, p = 0, log = '') {
+  if (p >= st.lines.length) return nextStep();
+  const it = ITEMS[st.lines[p]], me = p % 2 === 1;
+  const bubble = (who, body, cls) => `<div class="bub ${cls}"><div class="who">${who}</div>${body}</div>`;
+  const doneBub = bubble(me ? 'あなた' : '相手', `<b>${esc(it.kana)}</b><div class="mut sm">${esc(it.ja)}</div>`, me ? 'b' : 'a');
+  $app.innerHTML = head(`${p + 1}/${st.lines.length}`, p / st.lines.length) + `<div class="mut sm">相手のセリフは音だけで聞き取り、自分の番は声に出して答えよう</div>` + log +
+    (me ? bubble('あなたの番', `<div class="ja" style="font-size:19px">「${esc(it.ja)}」と言おう</div><div id="ans"></div>`, 'b') + `<button class="btn pri" id="show">言った！ 答えを聞く</button>`
+        : bubble('相手', `<div id="ans" class="mut">🔊 何と言った？</div>`, 'a') + `<div class="row"><button class="btn" id="p1">▶ もう一度</button><button class="btn pri" id="show">意味を見る</button></div>`) +
+    `<button class="btn ok" id="nx" disabled>次へ</button>`;
+  wireQuit();
+  const pv = me ? 'm' : 'f', v = S.set.voice === 'mix' ? pv : S.set.voice;
+  if (!me) { play(it.id, { voice: v }); document.getElementById('p1').onclick = () => play(it.id, { voice: v }); }
+  document.getElementById('show').onclick = () => { document.getElementById('ans').innerHTML = itemHtml(it) + (me ? '' : `<div style="text-align:center">${esc(it.ja)}</div>`); if (me) play(it.id, { voice: v }); document.getElementById('nx').disabled = false; };
+  document.getElementById('nx').onclick = () => stepTalk(st, p + 1, log + doneBub);
+}
+
+/* ===== 完了 ===== */
+function finish() {
+  player.pause();
+  if (SES.extra) return home();
+  const today = dkey(), lessonDone = S.lesson;
+  S.done[today] = true; S.lesson++; S.sess = null; S.lastLesson = lessonDone; save();
+  doneScreen();
+}
+function missionHtml() {
+  const today = dkey(), d = C[S.lastLesson] || {}, n = (d.items || []).length;
+  const id = n ? `${S.lastLesson + 1}_${n - 1}` : pickReview(1, [])[0]; if (!id) return '';
+  const it = ITEMS[id];
+  return `<div class="card"><b>🎯 今日の実戦ミッション（任意）</b><div class="mut sm">下のフレーズを、今日中に実際の相手に声かボイスメッセージで使おう。本物の相手に通じた1回は、練習100回より記憶に残ります。</div>
+    <div style="margin:10px 0">${itemHtml(it)}<div style="text-align:center">${esc(it.ja)}</div></div>
+    <div class="row"><button class="btn" id="mp">▶ 聞く</button><button class="btn ${S.mission[today] ? 'ok' : ''}" id="md">${S.mission[today] ? '✓ 使った！' : '使った！'}</button></div></div>`;
+}
+function wireMission() {
+  const d = C[S.lastLesson] || {}, n = (d.items || []).length, id = n ? `${S.lastLesson + 1}_${n - 1}` : null;
+  const mp = document.getElementById('mp'), md = document.getElementById('md'); if (!mp) return;
+  mp.onclick = () => id && play(id);
+  md.onclick = () => { S.mission[dkey()] = true; save(); md.textContent = '✓ 使った！'; md.classList.add('ok'); };
+}
+function doneScreen() {
+  window.scrollTo(0, 0);
+  $app.innerHTML = `<div class="big">🎉</div><h1 style="text-align:center">今日の課題クリア！</h1>
+    <p class="mut" style="text-align:center">${S.lesson}/${TOTAL}日目まで完了・連続 ${streak()} 日</p>
+    <a class="btn pri" href="${unlockUrl()}">🔓 SNSのロックを解除する</a>
+    <div class="mut sm" style="text-align:center">押すと「ショートカット」が開き、今日の分のロックが外れます</div>
+    ${missionHtml()}<button class="btn ghost" id="hm">ホームへ</button>`;
+  wireMission(); document.getElementById('hm').onclick = home;
+}
+
+/* ===== ホーム ===== */
+function home() {
+  SES = null; window.scrollTo(0, 0);
+  const done = doneToday(), li = Math.min(S.lesson, TOTAL), day = C[S.lesson], learned = Object.keys(S.srs).length;
+  const dots = C.map((d, i) => `<div class="dot ${i < S.lesson ? 'done' : i === S.lesson ? 'cur' : ''} ${d.review ? 'rev' : ''}"></div>`).join('');
+  const resume = S.sess && S.sess.date === dkey() && S.sess.lesson === S.lesson && S.sess.step > 0;
+  $app.innerHTML = `<h1>クメール語 45日チャレンジ</h1><div class="mut">会話できるようになるまで、1日20分</div>
+    <div class="stats" style="margin-top:12px"><div class="stat"><b>${li}<span class="sm">/${TOTAL}</span></b><span class="mut sm">日目</span></div>
+      <div class="stat"><b>🔥${streak()}</b><span class="mut sm">連続日数</span></div><div class="stat"><b>${learned}</b><span class="mut sm">覚えた表現</span></div></div>
+    <div class="card"><div class="dots">${dots}</div></div>
+    ${done ? `<div class="card open"><b>🔓 今日の課題は完了。SNS解放中</b><div class="mut sm">0時になると自動でまたロックされます。</div>
+        <a class="btn pri" href="${unlockUrl()}">ロック解除をもう一度実行</a></div>${missionHtml()}
+        <button class="btn" id="extra">＋ 追加で5分練習する</button>`
+      : `<div class="card lock"><b>🔒 SNSロック中</b><div class="mut sm">今日の課題を終えるまで、X・Instagram・TikTok・Threads・YouTubeは開けません。</div></div>
+        <div class="card"><div class="mut sm">${S.lesson < TOTAL ? `${S.lesson + 1}日目` : '45日完走後の維持メニュー'}</div><h2 style="margin:2px 0 6px">${esc(day ? day.t : '復習トレーニング')}</h2>
+        <div class="mut sm">${day && !day.review ? `新しい表現 ${day.items.length}個 ＋ 復習・約20分` : '新出なし・総復習と会話練習・約20分'}</div>
+        <button class="btn pri" id="go">${resume ? '続きから再開する' : '今日の課題をはじめる'}</button></div>`}
+    <div class="row"><button class="btn ghost" id="book">📖 フレーズ帳</button><button class="btn ghost" id="pron">👄 発音のコツ</button></div>
+    <div class="row"><button class="btn ghost" id="setup">🔒 ロックの設定方法</button><button class="btn ghost" id="conf">⚙ 設定</button></div>`;
+  const on = (id, f) => { const e = document.getElementById(id); if (e) e.onclick = f; };
+  on('go', () => startSession(false)); on('extra', () => startSession(true));
+  on('book', book); on('pron', pron); on('setup', setup); on('conf', conf); wireMission();
+}
+const back = t => `<div class="top"><button class="x" id="bk">‹</button><h1 style="flex:1">${t}</h1></div>`;
+const wireBack = () => { document.getElementById('bk').onclick = () => { player.pause(); home(); }; };
+const wirePlays = () => $app.querySelectorAll('[data-p]').forEach(b => b.onclick = () => play(b.dataset.p));
+
+function book() {
+  window.scrollTo(0, 0); let h = back('フレーズ帳');
+  C.forEach((d, di) => { if (di >= S.lesson || !d.items) return;
+    h += `<h2>${di + 1}日目　${esc(d.t)}</h2>` + d.items.map((_, i) => { const it = ITEMS[`${di + 1}_${i}`];
+      return `<div class="list"><button data-p="${it.id}">▶</button><div><b>${esc(it.kana)}</b> <span class="mut sm">${esc(it.ro)}</span><div class="sm">${esc(it.ja)}</div></div></div>`; }).join(''); });
+  if (!S.lesson) h += '<p class="mut">課題を終えると、習った表現がここに貯まっていきます。</p>';
+  $app.innerHTML = h; wireBack(); wirePlays();
+}
+function pron() {
+  window.scrollTo(0, 0);
+  const ex = (...kms) => kms.map(k => { const it = ITEMS[BYKM[k]]; return `<div class="list"><button data-p="${it.id}">▶</button><div><b>${esc(it.kana)}</b> <span class="mut sm">${esc(it.ro)}</span><div class="sm">${esc(it.ja)}</div></div></div>`; }).join('');
+  $app.innerHTML = back('発音のコツ') + `<p class="mut">カタカナは目安です。必ず音声をまねしてください。クメール語には声調（音の高低で意味が変わる仕組み）がないので、日本人には発音しやすい言語です。</p>
+    <h2>① 息を出す音・出さない音</h2><p class="sm">k/kh, t/th, p/ph, ch/chh は別の音。h付きは息を強く吐き、h無しは息を出さず「ッタ」のように詰めて言う。</p>${ex('តា', 'ថោក', 'ចង់', 'ឈឺ')}
+    <h2>② 語尾の子音は「止めるだけ」</h2><p class="sm">語尾の p・t・k は口の形を作って止め、破裂させない。「バート」ではなく「バーッ」。</p>${ex('បាទ', 'ជិត', 'យប់', 'ទឹក')}
+    <h2>③ 語尾の「ニュ」と「ン(ng)」</h2><p class="sm">nh は舌の真ん中を上あごに付けて「ニュ」と止める。ng は鼻に抜く「ン」。</p>${ex('ឆ្ងាញ់', 'ស្រឡាញ់', 'ខឹង', 'ចង់')}
+    <h2>④ 子音が2つ続く語頭</h2><p class="sm">「クニョム」は「ク・ニョ・ム」ではなく、kとnhをほぼ同時に一息で。間に母音を入れない。</p>${ex('ខ្ញុំ', 'ស្អាត', 'ផ្ទះ', 'ថ្ងៃនេះ')}
+    <h2>⑤ 母音の長短</h2><p class="sm">長い母音と短い母音で意味が変わる。伸ばす音はしっかり伸ばす。</p>${ex('បាយ', 'បាន', 'ដប់', 'មក')}`;
+  wireBack(); wirePlays();
+}
+function setup() {
+  window.scrollTo(0, 0); const url = location.origin + location.pathname;
+  $app.innerHTML = back('ロックの設定方法') + `<p class="mut">iPhoneの「ショートカット」アプリで、最初に1回だけ設定します（約10分）。アクション名はiOSのバージョンで少し違うことがあります。</p>
+    <div class="card"><b>0. このアプリをホーム画面に置く</b><ol><li>Safariでこのページを開き、共有ボタン →「ホーム画面に追加」。</li><li>「Webアプリとして開く」のスイッチがあれば<b>オフ</b>にする（学習記録をSafariと共有するため）。</li></ol></div>
+    <div class="card"><b>1. 解除用ショートカットを作る</b><ol><li>ショートカットアプリ →「＋」→ 名前を <code>${esc(S.set.lock)}</code> にする。</li>
+      <li>アクション「ファイルを保存」を追加。保存する内容を「ショートカットの入力」にする。</li>
+      <li>「保存先を尋ねる」をオフ、保存先は「Shortcuts」フォルダ、サブパスに <code>khmer-done.txt</code>、「既存のファイルを上書き」をオン。</li></ol>
+      <div class="mut sm">課題を終えて「ロックを解除する」を押すと、今日の日付がこのファイルに書き込まれます。</div></div>
+    <div class="card"><b>2. SNSを開いた時の門番を作る</b><ol><li>ショートカットアプリ →「オートメーション」→「＋」→「アプリ」。</li>
+      <li>X・Instagram・TikTok・Threads・YouTubeを選び、「開いたとき」「すぐに実行」を選ぶ。</li>
+      <li>「新規の空のオートメーション」で、次の順にアクションを追加：<ol>
+        <li>「ファイルを取得」：Shortcutsフォルダの <code>khmer-done.txt</code>（「見つからない場合はエラー」はオフ）</li>
+        <li>「入力からテキストを取得」</li>
+        <li>「日付をフォーマット」：日付＝現在の日付、フォーマット＝カスタム <code>yyyy-MM-dd</code></li>
+        <li>「if文」：テキスト「が次と等しくない」フォーマット済みの日付</li>
+        <li>if文の中に「URLを開く」：<code>${esc(url)}</code></li></ol></li></ol>
+      <div class="mut sm">これで、課題が終わっていない日にSNSを開くと、即座にこの学習ページへ飛ばされます。</div></div>
+    <div class="card"><b>3. おすすめの追加設定</b><ol><li>オートメーション →「時刻」→ 毎朝の起きる時間 →「URLを開く」でこのページを開く（朝いちばんに課題が目に入る）。</li>
+      <li>SafariでSNSのWeb版を見てしまう場合：設定 → スクリーンタイム → コンテンツとプライバシーの制限 → Webコンテンツ で該当サイトを「許可しない」に追加。</li>
+      <li>本気度を上げるなら、オートメーションを消せないよう、スクリーンタイムのパスコードを友人や恋人に決めてもらう。</li></ol></div>`;
+  wireBack();
+}
+function conf() {
+  window.scrollTo(0, 0);
+  $app.innerHTML = back('設定') + `<div class="card"><label class="mut sm">お手本の声</label><select id="vo"><option value="mix">男女を交互に（聞き取りに強くなる）</option><option value="f">女性のみ</option><option value="m">男性のみ</option></select>
+    <label class="mut sm" style="display:block;margin-top:12px">クメール文字の表示</label><select id="km"><option value="1">表示する（眺めるだけでOK）</option><option value="0">表示しない</option></select>
+    <label class="mut sm" style="display:block;margin-top:12px">解除用ショートカットの名前</label><input id="lk" value="${esc(S.set.lock)}"></div>
+    <div class="card"><b>学習記録のバックアップ</b><div class="mut sm">機種変更やSafariのデータ消去に備えて、時々コピーしてメモに貼っておくと安全です。</div>
+    <button class="btn" id="ex">記録をコピーする</button><textarea id="im" rows="3" placeholder="復元するときは、コピーした記録をここに貼る"></textarea><button class="btn" id="imb">貼った記録で復元する</button></div>`;
+  wireBack();
+  const vo = document.getElementById('vo'), km = document.getElementById('km'), lk = document.getElementById('lk');
+  vo.value = S.set.voice; km.value = S.set.km ? '1' : '0';
+  vo.onchange = () => { S.set.voice = vo.value; save(); }; km.onchange = () => { S.set.km = km.value === '1'; save(); };
+  lk.onchange = () => { S.set.lock = lk.value.trim() || 'KhmerUnlock'; save(); };
+  document.getElementById('ex').onclick = e => { const t = JSON.stringify(S); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => e.target.textContent = '✓ コピーしました', () => { document.getElementById('im').value = t; }); };
+  document.getElementById('imb').onclick = () => { try { const j = JSON.parse(document.getElementById('im').value); if (typeof j.lesson !== 'number') throw 0; S = j; save(); home(); } catch (e) { alert('記録の形式が正しくありません'); } };
+}
+home();
