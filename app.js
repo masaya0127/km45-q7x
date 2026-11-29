@@ -34,9 +34,12 @@ const SILENT = (() => { // タップの瞬間に鳴らしてプレーヤーを�
   dv.setUint32(24, 8000, true); dv.setUint32(28, 8000, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true); b.fill(128, 44);
   return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
 })();
+// iPhone: 録音モードのままだと再生音が小さくなるので、録音時以外は「再生専用」に切り替える（消音スイッチ中も鳴る）
+const audioMode = t => { try { if (navigator.audioSession) navigator.audioSession.type = t; } catch (e) {} };
+audioMode('playback');
 function play(id, opt = {}) {
   let v = opt.voice || S.set.voice; if (v === 'mix') v = (flip++ % 2) ? 'm' : 'f';
-  player.src = `audio/${v}/${id}.mp3`; player.playbackRate = opt.slow ? 0.65 : 1;
+  player.src = `audio/${v}/${id}.mp3?v=2`; player.playbackRate = opt.slow ? 0.65 : 1;
   player.onended = opt.then || null; player.play().catch(() => {});
 }
 function playMine(then) {
@@ -48,17 +51,18 @@ async function toggleRec(btn, onDone) {
   if (rec && rec.state === 'recording') { rec.stop(); return; }
   try {
     player.onended = null; player.src = SILENT; player.playbackRate = 1; player.play().catch(() => {});
+    audioMode('play-and-record');
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const chunks = [], r = rec = new MediaRecorder(stream);
     r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     r.onstop = () => {
-      stream.getTracks().forEach(t => t.stop()); // マイクを離さないとiPhoneは再生音が極端に小さくなる
+      stream.getTracks().forEach(t => t.stop()); audioMode('playback'); // マイクを離さないとiPhoneは再生音が極端に小さくなる
       btn.textContent = '🎙 もう一度録音'; btn.classList.remove('ng');
       if (myUrl) URL.revokeObjectURL(myUrl);
       myUrl = URL.createObjectURL(new Blob(chunks, { type: r.mimeType || 'audio/mp4' })); onDone();
     };
     rec.start(); btn.textContent = '■ 止めて聞き比べる'; btn.classList.add('ng');
-  } catch (e) { btn.textContent = '✓ 声に出して言った'; onDone(true); }
+  } catch (e) { audioMode('playback'); btn.textContent = '✓ 声に出して言った'; onDone(true); }
 }
 function recBtnHtml() { return micOK() ? '<button class="btn" id="rec">🎙 録音して聞き比べる</button>' : '<button class="btn" id="rec">✓ 声に出して言った</button>'; }
 function wireRec(id, onSaid) {
