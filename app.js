@@ -372,7 +372,7 @@ function home() {
     ${Object.keys(S.tests).length ? `<div class="card"><b>📝 テスト結果</b>${Object.keys(S.tests).sort((a, b) => a - b).map(k => { const t = S.tests[k];
         return `<div class="list" style="border:0;padding:6px 0"><div><span class="sm">${+k + 1}日目・${esc(t.name)}</span><div class="bar" style="margin:4px 0 0"><i style="width:${t.pct}%;background:${t.pct >= PASS ? 'var(--ok)' : 'var(--acc)'}"></i></div></div><b>${t.pct}%</b></div>`; }).join('')}
         <div class="mut sm">合格ライン ${PASS}%</div></div>` : ''}
-    <div class="row"><button class="btn ghost" id="book">📖 フレーズ帳</button><button class="btn ghost" id="pron">🗣️ 発音のコツ</button></div>
+    <div class="row"><button class="btn ghost" id="book">📖 フレーズ帳</button><button class="btn ghost" id="pron">🔊 発音のコツ</button></div>
     <div class="row"><button class="btn ghost" id="setup">🔒 ロックの設定方法</button><button class="btn ghost" id="conf">⚙ 設定</button></div>`;
   const on = (id, f) => { const e = document.getElementById(id); if (e) e.onclick = f; };
   on('go', () => startSession(false)); on('extra', () => startSession(true));
