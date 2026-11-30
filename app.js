@@ -324,9 +324,9 @@ function stepTest(st) {
 function finish() {
   player.pause();
   if (SES.extra) return home();
-  const today = dkey(), lessonDone = S.lesson;
+  const today = dkey(), lessonDone = S.lesson, ahead = !!S.done[today];   // ahead: 今日2つ目以降（先取り）
   S.done[today] = true; S.lesson++; S.sess = null; S.lastLesson = lessonDone; save();
-  doneScreen();
+  doneScreen(ahead);
 }
 function missionHtml() {
   const today = dkey(), d = C[S.lastLesson] || {}, n = (d.items || []).length;
@@ -342,12 +342,13 @@ function wireMission() {
   mp.onclick = () => id && play(id);
   md.onclick = () => { S.mission[dkey()] = true; save(); md.textContent = '✓ 使った！'; md.classList.add('ok'); };
 }
-function doneScreen() {
+function doneScreen(ahead) {
   window.scrollTo(0, 0);
-  $app.innerHTML = `<div class="big">🎉</div><h1 style="text-align:center">今日の課題クリア！</h1>
+  $app.innerHTML = `<div class="big">${ahead ? '🚀' : '🎉'}</div><h1 style="text-align:center">${ahead ? '先取りクリア！' : '今日の課題クリア！'}</h1>
     <p class="mut" style="text-align:center">${S.lesson}/${TOTAL}日目まで完了・連続 ${streak()} 日</p>
-    <a class="btn pri" href="${unlockUrl()}">🔓 SNSのロックを解除する</a>
-    <div class="mut sm" style="text-align:center">押すと「ショートカット」が開き、今日の分のロックが外れます</div>
+    ${ahead ? `<div class="tip">先に進んでも、明日のロックは免除されません。明日も1セッションやると解除されます。</div>`
+      : `<a class="btn pri" href="${unlockUrl()}">🔓 SNSのロックを解除する</a>
+    <div class="mut sm" style="text-align:center">押すと「ショートカット」が開き、今日の分のロックが外れます</div>`}
     ${missionHtml()}<button class="btn ghost" id="hm">ホームへ</button>`;
   wireMission(); document.getElementById('hm').onclick = home;
 }
@@ -364,6 +365,9 @@ function home() {
     <div class="card"><div class="dots">${dots}</div></div>
     ${done ? `<div class="card open"><b>🔓 今日の課題は完了。SNS解放中</b><div class="mut sm">0時になると自動でまたロックされます。</div>
         <a class="btn pri" href="${unlockUrl()}">ロック解除をもう一度実行</a></div>${missionHtml()}
+        ${day ? `<div class="card"><div class="mut sm">先取り・${S.lesson + 1}日目</div><h2 style="margin:2px 0 6px">${esc(day.t)}</h2>
+          <div class="mut sm">余裕がある日は先へ進めます。何日分進めても、SNSロックが外れるのは今日だけ。明日も1セッションは必須です。</div>
+          <button class="btn" id="go">${resume ? '先取りの続きから再開する' : '次の日に進む'}</button></div>` : ''}
         <button class="btn" id="extra">＋ 追加で5分練習する</button>`
       : `<div class="card lock"><b>🔒 SNSロック中</b><div class="mut sm">今日の課題を終えるまで、X・Instagram・TikTok・Threads・YouTubeは開けません。</div></div>
         <div class="card"><div class="mut sm">${S.lesson < TOTAL ? `${S.lesson + 1}日目` : '45日完走後の維持メニュー'}</div><h2 style="margin:2px 0 6px">${esc(day ? day.t : '復習トレーニング')}</h2>
