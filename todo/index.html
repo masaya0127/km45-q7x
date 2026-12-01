@@ -49,8 +49,9 @@ const KEY = 'todo_v1';
 /* ===== 記録 ===== */
 // tasks: 毎日のタスク（slot: am=朝の部 / pm=夜の部 / both=両方, req: 終えるまでアプリをロック, sec: タイマー秒数 0=なし）
 // todos: 1回だけのやること。done: { '日付-am|pm': { タスクid: true } }
-let S = { tasks: [{ id: 'stretch', name: '壁に張り付く肩甲骨ストレッチ', slot: 'both', req: true, sec: 60 }], todos: [], done: {}, set: { am: 8, pm: 19, lock: 'TodoUnlock' } };
+let S = { tasks: [{ id: 'stretch', name: '壁に張り付く肩甲骨ストレッチ', slot: 'both', req: true, sec: 0 }], todos: [], done: {}, set: { am: 8, pm: 19, lock: 'TodoUnlock' } };
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) S = Object.assign(S, s, { set: Object.assign(S.set, s.set) }); } catch (e) {}
+if (!S.m1) { S.tasks.forEach(t => { if (t.id === 'stretch') t.sec = 0; }); S.m1 = 1; }   // 最初の版で付いていた60秒タイマーを外す
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
 /* ===== 朝の部・夜の部 ===== */
