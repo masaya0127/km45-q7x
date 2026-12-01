@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14231f">
+<title>やることロック</title>
+<link rel="apple-touch-icon" href="icon.png?v=1">
+<link rel="icon" href="icon.png?v=1">
+<style>
+:root{--bg:#101c19;--card:#1b2e29;--card2:#254039;--tx:#f2f7f5;--mut:#9dbab1;--acc:#ffc857;--ok:#4fd1a1;--ng:#ff6b81;--line:#30504a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI",sans-serif;font-size:16px;line-height:1.6}
+body{padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#app{max-width:520px;margin:0 auto;padding:16px 16px 40px;min-height:100vh}
+h1{font-size:22px;margin:4px 0 2px}h2{font-size:17px;margin:20px 0 6px}
+.mut{color:var(--mut);font-size:14px}.sm{font-size:13px}
+.card{background:var(--card);border-radius:18px;padding:16px;margin:12px 0}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:15px 14px;font-size:17px;font-weight:700;color:#fff;background:var(--card2);text-align:center;text-decoration:none;cursor:pointer;margin:10px 0;font-family:inherit}
+.btn.pri{background:var(--acc);color:#2b1f02}.btn.ghost{background:transparent;border:1.5px solid var(--line);font-weight:500;font-size:15px}
+.row{display:flex;gap:10px}.row .btn{margin:6px 0}
+.lock{border:2px solid var(--ng);background:rgba(255,107,129,.1)}.open{border:2px solid var(--ok);background:rgba(79,209,161,.1)}
+.top{display:flex;align-items:center;gap:10px}.top .x{background:none;border:0;color:var(--mut);font-size:26px;padding:0 6px;cursor:pointer}
+.task{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:16px;padding:14px;margin:8px 0}
+.task .nm{flex:1;min-width:0;overflow-wrap:anywhere}.task.done .nm{color:var(--mut);text-decoration:line-through}
+.task button{flex:none;border:0;border-radius:12px;padding:10px 14px;font-size:15px;font-weight:700;background:var(--acc);color:#2b1f02;font-family:inherit;cursor:pointer}
+.task.done button{background:var(--ok);color:#06281c}.task.wait{opacity:.55}.task .del{background:transparent;color:var(--mut);padding:6px 8px;font-size:18px}
+.badge{display:inline-block;font-size:11px;border-radius:6px;padding:1px 6px;margin-left:6px;background:rgba(255,107,129,.2);color:#ffb3bf;vertical-align:middle}
+.big{font-size:84px;font-weight:700;text-align:center;margin:30px 0 10px;font-variant-numeric:tabular-nums}
+ol{padding-left:22px}li{margin:6px 0}code{background:var(--card2);padding:2px 6px;border-radius:6px;font-size:14px;word-break:break-all}
+input,select{width:100%;padding:12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--tx);font-size:16px;font-family:inherit}
+input[type=checkbox]{width:22px;height:22px;flex:none;padding:0}
+label.f{display:block;margin-top:10px}label.c{display:flex;align-items:center;gap:10px;margin-top:12px}
+.add{display:flex;gap:8px;margin:8px 0}.add button{flex:none;border:0;border-radius:12px;padding:0 18px;font-size:22px;background:var(--card2);color:#fff}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+const $app = document.getElementById('app');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const dkey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const KEY = 'todo_v1';
+
+/* ===== 記録 ===== */
+// tasks: 毎日のタスク（slot: am=朝の部 / pm=夜の部 / both=両方, req: 終えるまでアプリをロック, sec: タイマー秒数 0=なし）
+// todos: 1回だけのやること。done: { '日付-am|pm': { タスクid: true } }
+let S = { tasks: [{ id: 'stretch', name: '壁に張り付く肩甲骨ストレッチ', slot: 'both', req: true, sec: 60 }], todos: [], done: {}, set: { am: 8, pm: 19, lock: 'TodoUnlock' } };
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) S = Object.assign(S, s, { set: Object.assign(S.set, s.set) }); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+
+/* ===== 朝の部・夜の部 ===== */
+// 朝の部 = 朝の開始時刻〜夜の開始時刻。夜の部 = 夜の開始時刻〜翌朝の開始時刻（日付をまたいでも同じ部）
+function period(now = new Date()) {
+  const h = now.getHours(), { am, pm } = S.set, today = addDays(now, 0);
+  const slot = h >= am && h < pm ? 'am' : 'pm', base = h < am ? addDays(today, -1) : today, hours = [];
+  if (slot === 'am') for (let x = am; x < pm; x++) hours.push(`${dkey(base)}-${pad(x)}`);
+  else { for (let x = pm; x < 24; x++) hours.push(`${dkey(base)}-${pad(x)}`); for (let x = 0; x < am; x++) hours.push(`${dkey(addDays(base, 1))}-${pad(x)}`); }
+  return { slot, key: `${dkey(base)}-${slot}`, hours };   // hours: この部に含まれる「日付-時」の一覧。解除ファイルに書く
+}
+const label = slot => slot === 'am' ? `朝の部（${S.set.am}:00〜${S.set.pm}:00）` : `夜の部（${S.set.pm}:00〜翌朝${S.set.am}:00）`;
+const inSlot = slot => S.tasks.filter(t => t.slot === slot || t.slot === 'both');
+const isDone = (p, t) => !!(S.done[p.key] && S.done[p.key][t.id]);
+const cleared = p => inSlot(p.slot).filter(t => t.req).every(t => isDone(p, t));
+const unlockUrl = p => `shortcuts://run-shortcut?name=${encodeURIComponent(S.set.lock)}&input=text&text=${encodeURIComponent(p.hours.join(','))}`;
+function mark(p, t) {
+  (S.done[p.key] = S.done[p.key] || {})[t.id] = true;
+  Object.keys(S.done).sort().slice(0, -30).forEach(k => delete S.done[k]);   // 古い記録は消す
+  save();
+}
+
+/* ===== ホーム ===== */
+let view = 'home', shownKey = '', tick = null;
+function home() {
+  clearInterval(tick); view = 'home'; window.scrollTo(0, 0);
+  const p = period(), other = p.slot === 'am' ? 'pm' : 'am', ok = cleared(p); shownKey = p.key;
+  const now = inSlot(p.slot), need = now.filter(t => t.req && !isDone(p, t)).length;
+  const row = t => { const d = isDone(p, t);
+    return `<div class="task ${d ? 'done' : ''}"><div class="nm">${esc(t.name)}${t.req ? '<span class="badge">必須</span>' : ''}${t.sec ? `<div class="mut sm">${t.sec}秒</div>` : ''}</div>
+      <button data-t="${esc(t.id)}" ${d ? 'disabled' : ''}>${d ? '✓ 完了' : t.sec ? 'はじめる' : 'やった'}</button></div>`; };
+  $app.innerHTML = `<h1>やることロック</h1><div class="mut">いまは ${label(p.slot)}</div>
+    ${ok ? `<div class="card open"><b>🔓 必須タスクは完了</b><div class="mut sm">下のボタンを押すと、この部が終わるまでアプリが開けるようになります。</div>
+        <a class="btn pri" href="${unlockUrl(p)}">アプリのロックを解除する</a></div>`
+      : `<div class="card lock"><b>🔒 アプリをロック中</b><div class="mut sm">必須タスクがあと ${need} 個。終えるまで、設定したアプリは開けません。</div></div>`}
+    <h2>${p.slot === 'am' ? '朝' : '夜'}のタスク</h2>${now.map(row).join('') || '<div class="mut">この部のタスクはありません</div>'}
+    ${inSlot(other).length ? `<h2>${other === 'am' ? '朝' : '夜'}のタスク<span class="mut sm">　${other === 'am' ? S.set.am : S.set.pm}:00 以降にできます</span></h2>
+      ${inSlot(other).map(t => `<div class="task wait"><div class="nm">${esc(t.name)}${t.req ? '<span class="badge">必須</span>' : ''}</div></div>`).join('')}` : ''}
+    <h2>そのほかのやること</h2>
+    ${S.todos.map(t => `<div class="task ${t.done ? 'done' : ''}"><input type="checkbox" data-c="${esc(t.id)}" ${t.done ? 'checked' : ''}><div class="nm">${esc(t.name)}</div><button class="del" data-x="${esc(t.id)}">✕</button></div>`).join('')}
+    <div class="add"><input id="nt" placeholder="やることを追加（1回だけ）" maxlength="80"><button id="na">＋</button></div>
+    <div class="row"><button class="btn ghost" id="edit">📝 毎日のタスク</button><button class="btn ghost" id="conf">⚙ 設定</button></div>
+    <button class="btn ghost" id="setup">🔒 ロックの設定方法</button>`;
+  $app.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { const t = S.tasks.find(x => x.id === b.dataset.t); t.sec ? timer(t) : (mark(period(), t), home()); });
+  $app.querySelectorAll('[data-c]').forEach(c => c.onchange = () => { S.todos.find(x => x.id === c.dataset.c).done = c.checked; save(); home(); });
+  $app.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { S.todos = S.todos.filter(x => x.id !== b.dataset.x); save(); home(); });
+  const add = () => { const v = document.getElementById('nt').value.trim(); if (!v) return; S.todos.push({ id: uid(), name: v, done: false }); save(); home(); };
+  document.getElementById('na').onclick = add; document.getElementById('nt').onkeydown = e => { if (e.key === 'Enter') add(); };
+  document.getElementById('edit').onclick = edit; document.getElementById('conf').onclick = conf; document.getElementById('setup').onclick = setup;
+}
+// 朝の部と夜の部が切り替わったら、開いたままの画面も切り替える
+const refresh = () => { if (view === 'home' && period().key !== shownKey && document.activeElement.id !== 'nt') home(); };
+setInterval(refresh, 20000); document.addEventListener('visibilitychange', refresh);
+
+/* ===== タイマー ===== */
+function beep(ctx) {
+  try { [0, .25, .5].forEach(d => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 880; g.gain.value = .3; o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + d); o.stop(ctx.currentTime + d + .15); }); } catch (e) {}
+}
+function timer(t) {
+  view = 'timer'; window.scrollTo(0, 0);
+  let ctx = null; try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+  let left = t.sec, last = Date.now();
+  $app.innerHTML = `<div class="top"><button class="x" id="bk">×</button><h1 style="flex:1">${esc(t.name)}</h1></div>
+    <div class="big" id="cd">${left}</div><div class="mut" style="text-align:center">0になると完了になります。画面を閉じるとタイマーは止まります。</div>`;
+  document.getElementById('bk').onclick = home;
+  tick = setInterval(() => {
+    const n = Date.now(), dt = n - last; last = n;
+    if (document.hidden || dt > 2500) return;          // 画面を離れている間は数えない
+    left -= dt / 1000; const el = document.getElementById('cd'); if (!el) return clearInterval(tick);
+    if (left <= 0) { clearInterval(tick); if (ctx) beep(ctx); mark(period(), t); home(); } else el.textContent = Math.ceil(left);
+  }, 250);
+}
+
+/* ===== 毎日のタスクの編集 ===== */
+const back = t => `<div class="top"><button class="x" id="bk">‹</button><h1 style="flex:1">${t}</h1></div>`;
+function edit() {
+  clearInterval(tick); view = 'edit'; window.scrollTo(0, 0);
+  $app.innerHTML = back('毎日のタスク') + `<p class="mut">「必須」にしたタスクは、終えるまでアプリがロックされます。</p>
+    ${S.tasks.map((t, i) => `<div class="card"><label class="f mut sm" style="margin-top:0">名前</label><input data-i="${i}" data-k="name" value="${esc(t.name)}" maxlength="80">
+      <label class="f mut sm">やる時間帯</label><select data-i="${i}" data-k="slot">${[['both', '朝と夜の両方'], ['am', `朝（${S.set.am}:00以降）`], ['pm', `夜（${S.set.pm}:00以降）`]].map(([v, l]) => `<option value="${v}" ${t.slot === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label class="f mut sm">タイマー（秒）　0にするとボタンを押すだけで完了</label><input data-i="${i}" data-k="sec" type="number" inputmode="numeric" min="0" max="3600" value="${t.sec}">
+      <label class="c"><input type="checkbox" data-i="${i}" data-k="req" ${t.req ? 'checked' : ''}>必須（終えるまでアプリをロック）</label>
+      <button class="btn ghost" data-d="${i}">このタスクを削除</button></div>`).join('')}
+    <button class="btn pri" id="nw">＋ タスクを追加</button>`;
+  document.getElementById('bk').onclick = home;
+  $app.querySelectorAll('[data-k]').forEach(e => e.onchange = () => { const t = S.tasks[e.dataset.i], k = e.dataset.k;
+    t[k] = k === 'req' ? e.checked : k === 'sec' ? Math.max(0, Math.min(3600, Math.round(+e.value) || 0)) : k === 'name' ? (e.value.trim() || t.name) : e.value; save(); });
+  $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { if (confirm('このタスクを削除しますか？')) { S.tasks.splice(b.dataset.d, 1); save(); edit(); } });
+  document.getElementById('nw').onclick = () => { S.tasks.push({ id: uid(), name: '新しいタスク', slot: 'both', req: false, sec: 0 }); save(); edit(); window.scrollTo(0, document.body.scrollHeight); };
+}
+
+/* ===== 設定 ===== */
+function conf() {
+  clearInterval(tick); view = 'conf'; window.scrollTo(0, 0);
+  const opt = (a, b, v) => { let s = ''; for (let x = a; x <= b; x++) s += `<option value="${x}" ${x === v ? 'selected' : ''}>${x}:00</option>`; return s; };
+  $app.innerHTML = back('設定') + `<div class="card"><label class="f mut sm" style="margin-top:0">朝の部が始まる時刻</label><select id="am">${opt(3, 12, S.set.am)}</select>
+    <label class="f mut sm">夜の部が始まる時刻</label><select id="pm">${opt(13, 23, S.set.pm)}</select>
+    <label class="f mut sm">解除用ショートカットの名前</label><input id="lk" value="${esc(S.set.lock)}" maxlength="40"></div>
+    <p class="mut sm">時刻を変えても、ショートカット側の設定を直す必要はありません。</p>`;
+  document.getElementById('bk').onclick = home;
+  document.getElementById('am').onchange = e => { S.set.am = +e.target.value; save(); };
+  document.getElementById('pm').onchange = e => { S.set.pm = +e.target.value; save(); };
+  document.getElementById('lk').onchange = e => { S.set.lock = e.target.value.trim() || 'TodoUnlock'; save(); };
+}
+
+/* ===== ロックの設定方法 ===== */
+function setup() {
+  clearInterval(tick); view = 'setup'; window.scrollTo(0, 0); const url = location.origin + location.pathname;
+  $app.innerHTML = back('ロックの設定方法') + `<p class="mut">iPhoneの「ショートカット」アプリで、最初に1回だけ設定します。クメール語アプリの時とほぼ同じ手順です。</p>
+    <div class="card"><b>0. このアプリをホーム画面に置く</b><ol><li>Safariでこのページを開き、共有ボタン →「ホーム画面に追加」。</li><li>「Webアプリとして開く」は<b>オフ</b>にする。</li></ol></div>
+    <div class="card"><b>1. 解除用ショートカットを作る</b><ol><li>ショートカットアプリ →「＋」→ 名前を <code>${esc(S.set.lock)}</code> にする。</li>
+      <li>「ファイルを保存」を検索して追加する。</li>
+      <li>青い文字の「ファイル」を<b>長押し</b> →「変数を選択」→「ショートカットの入力」を選ぶ。</li>
+      <li>「保存先を尋ねる」をオフ、保存先は「Shortcuts」フォルダ、サブパスに <code>todo-done.txt</code>（前後に空白を入れない）、「既存のファイルを上書き」をオン。</li></ol></div>
+    <div class="card"><b>2. アプリを開いた時の門番を作る</b><ol><li>ショートカットアプリ →「オートメーション」→「＋」→「アプリ」。</li>
+      <li>ロックしたいアプリを選び、「開いたとき」「すぐに実行」を選ぶ。</li>
+      <li>「新規の空のオートメーション」で、次の順にアクションを追加：<ol>
+        <li>「ファイルを取得」：Shortcutsフォルダの <code>todo-done.txt</code>（「見つからない場合はエラー」はオフ）</li>
+        <li>「入力からテキストを取得」：入力が「ファイル」になっていることを確認</li>
+        <li>「日付をフォーマット」（画面上は「を書式設定」）：日付＝現在の日付、フォーマット＝カスタム <code>yyyy-MM-dd-HH</code></li>
+        <li>「if文」：テキスト「が次を含まない」フォーマット済みの日付</li>
+        <li>if文の中に「URLを開く」：<code>${esc(url)}</code></li></ol></li></ol>
+      <div class="mut sm">クメール語アプリとの違いは、ファイル名と、日付の形式の最後に <code>-HH</code> が付くこと、URLの3点だけです。クメール語アプリの門番はそのまま残してください。</div></div>
+    <div class="card"><b>仕組み</b><div class="mut sm">必須タスクを終えて解除ボタンを押すと、「その部が終わるまでの時刻」がファイルに書かれます。朝${S.set.am}時と夜${S.set.pm}時になると、書かれた時刻から外れるので自動でまたロックされます。</div></div>`;
+  document.getElementById('bk').onclick = home;
+}
+home();
+</script>
+</body>
+</html>
